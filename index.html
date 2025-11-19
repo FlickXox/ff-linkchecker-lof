@@ -445,29 +445,25 @@
         // =====================================================================
         // CONFIGURATION: Set up for maximum portability (Host Anywhere)
         // =====================================================================
-        // Use a generic config as a default fallback for hosting outside Canvas.
         const DEFAULT_FIREBASE_CONFIG = {
             apiKey: "AIzaSyBQlRyL0VK7R3-vU5nPFA423l3fDjaFJ0M",
             authDomain: "my-link-checker.firebaseapp.com",
-            projectId: "my-link-checker", // Used as fallback appId
+            projectId: "my-link-checker", 
         };
-        const DEFAULT_APP_ID = "my-link-checker"; // Must match projectId above
+        const DEFAULT_APP_ID = "my-link-checker"; 
 
         let firebaseConfig;
         let appId;
 
-        // Prioritize internal environment variables if available
         if (typeof __firebase_config !== 'undefined' && __firebase_config) {
             try {
                 firebaseConfig = JSON.parse(__firebase_config);
                 appId = typeof __app_id !== 'undefined' ? __app_id : DEFAULT_APP_ID;
             } catch (e) {
-                // Fallback if parsing fails
                 firebaseConfig = DEFAULT_FIREBASE_CONFIG;
                 appId = DEFAULT_APP_ID;
             }
         } else {
-            // Use the hardcoded default for external hosting
             firebaseConfig = DEFAULT_FIREBASE_CONFIG;
             appId = DEFAULT_APP_ID;
         }
@@ -475,11 +471,11 @@
         // --- Global Variables ---
         let db;
         let auth;
-        let userId;
+        let userId; // This will hold the CUSTOM_USER_ID
         let linksCollectionRef;
-        let currentDeleteCallback = null; // Stores the function to call on deletion confirmation
-        let linksDataCache = []; // Cache to store the latest links data for the auto-checker
-        let previousLinksState = {}; // Store link status for comparison
+        let currentDeleteCallback = null; 
+        let linksDataCache = []; 
+        let previousLinksState = {}; 
         
         // The interval for the auto-recheck (5 minutes = 300,000 milliseconds)
         const AUTO_RECHECK_INTERVAL = 5 * 60 * 1000; 
@@ -519,8 +515,44 @@
         const pinNotificationBody = document.getElementById('pin-notification-body');
         const closePinNotificationBtn = document.getElementById('close-pin-notification-btn');
 
-        const PUBLIC_COLLECTION_PATH = `artifacts/${appId}/public/data/links`;
         
+        // =====================================================================
+        // ⭐ MODIFIED CORE LOGIC: Custom Persistent User ID ⭐
+        // =====================================================================
+        const USER_ID_KEY = 'ff_link_checker_custom_id';
+        let CUSTOM_USER_ID = null; // New global variable to hold the persistent ID
+        
+        /**
+         * Checks local storage for a Custom ID. If not found, prompts the user.
+         */
+        function getOrCreateCustomUserId() {
+            let customId = localStorage.getItem(USER_ID_KEY);
+
+            if (!customId) {
+                let input = prompt("Welcome! Please enter a unique ID (e.g., your name or a short code) to save your links privately. This ID will be saved in your browser:");
+                
+                if (input && input.trim()) {
+                    customId = input.trim().toLowerCase().replace(/[^a-z0-9]/g, '-'); // Sanitize ID
+                    localStorage.setItem(USER_ID_KEY, customId);
+                    alert(`Your ID "${customId}" has been saved! You won't be asked again on this browser.`);
+                } else {
+                    // Fallback to a temporary anonymous ID if prompt is cancelled/empty
+                    customId = 'temp-anon-' + Math.random().toString(36).substring(2, 9);
+                    alert(`No ID entered. Using temporary session ID: ${customId}`);
+                }
+            }
+            return customId;
+        }
+
+        // The Firestore path is now based on the custom user ID, not the fixed public path.
+        // This MUST be called AFTER CUSTOM_USER_ID is determined.
+        function getUserCollectionPath(customId) {
+             // Example path: users/john-doe/links
+            return `users/${customId}/links`;
+        }
+        // =====================================================================
+        
+
         
         // --- Link Working Notification Functions (TOP RIGHT - AMAZING) ---
 
@@ -535,7 +567,7 @@
             
             // Set updated content
             notificationTitle.textContent = 'LINK IS WORKING!'; 
-            notificationBody.innerHTML = `The link "${title}" is (Working) now!`;
+            notificationBody.innerHTML = `The link "<strong>${title}</strong>" is (Working) now!`;
             
             notificationPopup.classList.remove('hidden');
             
@@ -899,7 +931,8 @@
          * Checks a link's status and updates the Firestore document.
          */
         async function checkAndUpdateLinkStatus(id, url) {
-            const linkDocRef = doc(db, PUBLIC_COLLECTION_PATH, id);
+            // ⭐ MODIFIED: Use collection path derived from custom user ID ⭐
+            const linkDocRef = doc(db, getUserCollectionPath(CUSTOM_USER_ID), id);
             
             // 1. Immediately set status to "Checking..."
             try {
@@ -933,7 +966,7 @@
                 await updateDoc(linkDocRef, { status: "Not Working", workingAt: null });
                 if (error.code === "permission-denied" || error.message.includes("permissions")) {
                     errorMessage.innerHTML = `
-                        Failed to re-check link. (Permission Denied).
+                        Failed to re-check link. (Permission Denied). Check your Firebase Rules for path 'users/${CUSTOM_USER_ID}/links'.
                     `;
                 }
             }
@@ -1001,7 +1034,7 @@
                 console.error("Error adding link to Firestore: ", error);
                  if (error.code === "permission-denied" || error.message.includes("permissions")) {
                     errorMessage.innerHTML = `
-                        Failed to save link. (Permission Denied).
+                        Failed to save link. (Permission Denied). Check your Firebase Rules for path 'users/${CUSTOM_USER_ID}/links'.
                     `;
                 } else {
                     errorMessage.textContent = 'Failed to save link. Check console for details.';
@@ -1042,7 +1075,8 @@
             saveButton.textContent = 'Saving...';
             
             try {
-                const linkDocRef = doc(db, PUBLIC_COLLECTION_PATH, id);
+                // ⭐ MODIFIED: Use collection path derived from custom user ID ⭐
+                const linkDocRef = doc(db, getUserCollectionPath(CUSTOM_USER_ID), id);
                 
                 // 1. Update the document with new title and URL
                 await updateDoc(linkDocRef, {
@@ -1073,7 +1107,8 @@
          */
         async function handleListClick(e) {
             const target = e.target;
-            const docPath = PUBLIC_COLLECTION_PATH; 
+            // ⭐ MODIFIED: Use collection path derived from custom user ID ⭐
+            const docPath = getUserCollectionPath(CUSTOM_USER_ID);
             
             // Handle Rename button
             const renameBtn = target.closest('.rename-btn');
@@ -1110,7 +1145,7 @@
                 } catch (error) {
                     console.error("Error toggling star status: ", error);
                     if (error.code === "permission-denied" || error.message.includes("permissions")) {
-                        errorMessage.innerHTML = `Failed to star link. (Permission Denied).`;
+                        errorMessage.innerHTML = `Failed to star link. (Permission Denied). Check your Firebase Rules for path 'users/${CUSTOM_USER_ID}/links'.`;
                     }
                 }
                 return;
@@ -1130,7 +1165,7 @@
                     } catch (error) {
                         console.error("Error removing document: ", error);
                         if (error.code === "permission-denied" || error.message.includes("permissions")) {
-                            errorMessage.innerHTML = `Failed to remove link. (Permission Denied).`;
+                            errorMessage.innerHTML = `Failed to remove link. (Permission Denied). Check your Firebase Rules for path 'users/${CUSTOM_USER_ID}/links'.`;
                         } else {
                             errorMessage.textContent = 'Failed to remove link. Check console for details.';
                         }
@@ -1346,7 +1381,7 @@
                     loadingLinks.innerHTML = `
                         <div class="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 rounded-lg font-medium shadow-md">
                             <p class="font-bold">Error: Connection Failed</p>
-                            <p class="mt-2 text-sm">Please check your Firebase Security Rules (read access denied).</p>
+                            <p class="mt-2 text-sm">Please check your Firebase Security Rules (read access denied for path 'users/${CUSTOM_USER_ID}/links').</p>
                         </div>
                     `;
                 } else {
@@ -1360,6 +1395,10 @@
         
         // --- Initialization ---
         async function initialize() {
+             // ⭐ MODIFIED CORE LOGIC: Get Custom ID FIRST ⭐
+            CUSTOM_USER_ID = getOrCreateCustomUserId();
+            // ------------------------------------------------
+            
             if (!firebaseConfig.apiKey) {
                 console.error("Firebase config is invalid. App will not initialize.");
                 if (loadingLinks) {
@@ -1375,6 +1414,8 @@
                 auth = getAuth(app);
                 setLogLevel('Debug');
 
+                // Sign in anonymously or with custom token. This is only needed to authenticate
+                // the user agent for Firestore access, but the data path is determined by CUSTOM_USER_ID.
                 if (typeof __initial_auth_token !== 'undefined') {
                     await signInWithCustomToken(auth, __initial_auth_token);
                 } else {
@@ -1383,22 +1424,26 @@
                 
                 onAuthStateChanged(auth, (user) => {
                     if (user) {
-                        userId = user.uid;
+                        userId = CUSTOM_USER_ID; // Use the Custom ID for display and pathing
                         
-                        linksCollectionRef = collection(db, PUBLIC_COLLECTION_PATH);
+                        // ⭐ MODIFIED: Use the Custom ID to define the collection path ⭐
+                        const userLinkPath = getUserCollectionPath(userId);
+                        linksCollectionRef = collection(db, userLinkPath);
                         
                         const authStatus = user.isAnonymous 
-                            ? `<span class="bg-indigo-600 text-white persistence-status">Storage: (Your Data is Saved Successfully)</span>`
-                            : `<span class="bg-green-600 text-white persistence-status">Storage: (Your Data is Saved Successfully)</span>`;
+                            ? `<span class="bg-indigo-600 text-white persistence-status">Storage: (Your Data is Saved to ID: ${userId})</span>`
+                            : `<span class="bg-green-600 text-white persistence-status">Storage: (Your Data is Saved to ID: ${userId})</span>`;
 
-                        userInfoDisplay.innerHTML = `${authStatus}<div class="text-xs mt-1 text-gray-500 font-mono break-all max-w-full">Current User ID: ${userId}</div>`;
+                        // ⭐ MODIFIED UI: Display the CUSTOM_USER_ID prominently ⭐
+                        userInfoDisplay.innerHTML = `${authStatus}<div class="text-xs mt-1 text-gray-500 font-mono break-all max-w-full">Custom User ID: ${userId}</div>`;
                         
                         addLinkForm.addEventListener('submit', handleAddLink);
                         linksContainer.addEventListener('click', handleListClick);
 
                         setupSnapshotListener();
                         
-                        setTimeout(autoCheckAllLinksOnLoad, 5000); 
+                        // MODIFIED: Changed delay from 5000ms to 3000ms (3 seconds)
+                        setTimeout(autoCheckAllLinksOnLoad, 3000); 
 
                         setInterval(autoRecheckNonWorkingLinks, AUTO_RECHECK_INTERVAL);
                         console.log(`[Auto-Recheck] Periodic check loop started. Interval: ${AUTO_RECHECK_INTERVAL / 1000} seconds.`);
